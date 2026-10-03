@@ -1,262 +1,173 @@
 # Cryptographic Algorithm for Image Encryption
 
-This repository contains the source code developed for the Master's Thesis:
+This repository contains the source code of a GPU-accelerated image cipher based on chaotic maps and cellular automata.
 
-**Design and Implementation of a Cryptographic Algorithm for Image Encryption Based on Chaotic Models and Cellular Automata**
+## Project overview
 
-## Description
+The encryption pipeline combines:
 
-The algorithm implements a hybrid image encryption scheme combining:
+- a cosine-cosine chaotic map as the default generator for diffusion and permutation
+- a coupled map lattice (CML) to generate the keystream
+- elementary cellular automata to build permutation patterns
+- CUDA kernels to perform the heavy computation in parallel
+- steganographic embedding to recover an integrity hash used during decryption
 
-- **Chaotic dynamics** (cosine-cosine map): generate deterministic pseudo-random sequences for diffusion and permutation
-- **Elementary cellular automata** (Rule 30): provides permutation scheduling for rows and columns
-- **Confusion-diffusion architecture**: block-based permutations (rows, columns, blocks) combined with XOR-based pixel diffusion
-- **GPU acceleration via CUDA**: optimized kernels with constant memory for high-performance encryption/decryption
-- **Steganography integration**: chaos-based LSB embedding for integrity hash storage
+The implementation is organized as follows:
 
----
-
-## Encryption Scheme Overview
-
-The cipher follows a **confusion-diffusion** paradigm with multiple rounds. The complete encryption pipeline is structured as follows:
-
-### High-Level Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                            IMAGE ENCRYPTION PIPELINE                            │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                 │
-│  ┌─────────────┐   ┌─────────────────┐   ┌─────────────────────────────────┐   │
-│  │   INPUT     │   │  PREPROCESSING  │   │         KEY DERIVATION          │   │
-│  │   IMAGE     │──▶│  Unstack + Pad  │──▶│   Password → SHA-512 → Expand   │   │
-│  └─────────────┘   └─────────────────┘   └─────────────────────────────────┘   │
-│                                                      │                          │
-│                    ┌─────────────────────────────────┴──────────────────────┐   │
-│                    ▼                                                        ▼   │
-│  ┌─────────────────────────────────┐      ┌─────────────────────────────────┐   │
-│  │  PERMUTATION GENERATION         │      │  SEED GENERATION                │   │
-│  │  • Rule 30 CA evolution         │      │  • Password segment → Real[]    │   │
-│  │  • Argsort → Row/Col perms      │      │  • Seeds for CML keystream      │   │
-│  │  • Chaotic values → Block perms │      └─────────────────────────────────┘   │
-│  └─────────────────────────────────┘                      │                     │
-│                    │                                      │                     │
-│                    ▼                                      ▼                     │
-│  ┌──────────────────────────────────────────────────────────────────────────┐   │
-│  │                     INITIAL CONFUSION (×2 iterations)                    │   │
-│  │   ┌─────────────────┐   ┌─────────────────┐   ┌─────────────────────┐    │   │
-│  │   │  Row Permute    │──▶│  Column Permute │──▶│  Block Permute      │    │   │
-│  │   │  (CA-based)     │   │  (CA-based)     │   │  (Chaotic-based)    │    │   │
-│  │   └─────────────────┘   └─────────────────┘   └─────────────────────┘    │   │
-│  └──────────────────────────────────────────────────────────────────────────┘   │
-│                                       │                                         │
-│                    ┌──────────────────┴──────────────────┐                      │
-│                    ▼                                     │                      │
-│  ┌──────────────────────────────────────────────────────────────────────────┐   │
-│  │                 CONFUSION-DIFFUSION ROUNDS (× N rounds)                  │   │
-│  │                                                                          │   │
-│  │   ┌────────────────────────────────────────────────────────────────┐     │   │
-│  │   │  Step A: Generate Chaotic Keystream (CML with coupling)        │     │   │
-│  │   │    x_{i,t+1} = (1-ε)·f(x_{i,t}, r) + ε/2·(f(x_{i-1,t}) + ...)  │     │   │
-│  │   │    where f(x,r) = cos(π·(r·cos(π·x) - 0.5))   [Cosine-Cosine]  │     │   │
-│  │   └────────────────────────────────────────────────────────────────┘     │   │
-│  │                              │                                           │   │
-│  │   ┌────────────────────────────────────────────────────────────────┐     │   │
-│  │   │  Step B: Permute Keystream (2× Row→Col→Block)                  │     │   │
-│  │   └────────────────────────────────────────────────────────────────┘     │   │
-│  │                              │                                           │   │
-│  │   ┌────────────────────────────────────────────────────────────────┐     │   │
-│  │   │  Step C: Diffusion - XOR(Image, Permuted_Keystream)            │     │   │
-│  │   └────────────────────────────────────────────────────────────────┘     │   │
-│  │                                                                          │   │
-│  └──────────────────────────────────────────────────────────────────────────┘   │
-│                                       │                                         │
-│                    ┌──────────────────┴──────────────────┐                      │
-│                    ▼                                                            │
-│  ┌──────────────────────────────────────────────────────────────────────────┐   │
-│  │                     FINAL CONFUSION (×2 iterations)                      │   │
-│  │   Row Permute ──▶ Column Permute ──▶ Block Permute                       │   │
-│  └──────────────────────────────────────────────────────────────────────────┘   │
-│                                       │                                         │
-│                    ┌──────────────────┴──────────────────┐                      │
-│                    ▼                                                            │
-│  ┌──────────────────────────────────────────────────────────────────────────┐   │
-│  │                         HASH EMBEDDING (Steganography)                   │   │
-│  │   • Calculate image hash (2-byte checksum)                               │   │
-│  │   • Embed in LSBs using chaotic position sequence                        │   │
-│  │   • Store recovery info in EXIF metadata                                 │   │
-│  └──────────────────────────────────────────────────────────────────────────┘   │
-│                                       │                                         │
-│                                       ▼                                         │
-│                             ┌─────────────────┐                                 │
-│                             │  OUTPUT IMAGE   │                                 │
-│                             │  (Encrypted)    │                                 │
-│                             └─────────────────┘                                 │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
+- `cuda/src/` : CUDA/C++ implementation and CLI entry point
+- `cuda/include/` : headers and public declarations
+- `python/` : scripts for analysis, plots, and statistical validation
+- `repositorio/` : sample image datasets for testing
 
 ---
 
-## Detailed Encryption Process
+## Current behavior and important implementation details
 
-### 1. Preprocessing Phase
+### 1. Per-block hash design
 
-**Channel Unstacking:**
-- Color images (RGB) are converted from interleaved format (RGBRGB...) to planar format (RRR...GGG...BBB...)
-- This allows treating the image as a single-channel grayscale matrix for uniform processing
+The integrity hash is no longer a single 16-bit value repeated across the image. The current implementation stores one hash value per CML block.
 
-**Padding:**
-- The image is padded to a square with dimensions divisible by `block_size`
-- Original dimensions are stored in the padding region for lossless recovery
+- `EncryptionParams.image_hash` is a vector of `unsigned short`
+- the hash is generated with a XOF (SHAKE256), producing `2 * num_blocks` bytes
+- those bytes are split into 16-bit words, one per block
+- the vector is embedded and recovered block-by-block in the steganography layer
 
-### 2. Key Derivation
+This matches the actual CML block structure and avoids reusing the same hash in every block.
 
-The user password is processed through a multi-stage key derivation:
+### 2. CML block count formula
 
-```
-Password → SHA-512(Password) → Key Expansion → [Segment0, Segment1, Segment2]
-```
+The number of blocks used by the CML is tied to the padded image width, following the same formula used in CUDA:
 
-- **Segment 0**: Used to initialize the Elementary Cellular Automata (Rule 30) for permutation generation
-- **Segment 1**: Converted to floating-point seeds for the Coupled Map Lattice (CML) keystream generator
-- **Segment 2**: Used for steganography positioning (hash embedding/extraction)
-
-### 3. Permutation Generation
-
-#### 3.1 Row/Column Permutations (CA-Based)
-
-1. **Initialize CA**: Create a Rule 30 elementary cellular automaton with state derived from password segment
-2. **Evolution**: Run the automaton for `automata_steps` iterations at block granularity
-3. **Value Extraction**: Extract chaotic values from the evolved CA state (groups of 16 bits → unsigned short)
-4. **Argsort**: Sort indices by chaotic values to obtain the permutation sequence
-5. **Inverse Computation**: Pre-compute inverse permutations for decryption
-
-#### 3.2 Block Permutations (Chaotic-Based)
-
-1. **Transition Period**: Run the CML for `transition_length` iterations to reach chaotic regime
-2. **Value Collection**: Collect chaotic values corresponding to `block_size²` positions
-3. **Argsort**: Generate block permutation by sorting indices according to chaotic values
-
-### 4. Initial Confusion Phase
-
-Apply permutations to scramble spatial relationships (executed 2× for enhanced diffusion):
-
-```
-For j = 0 to 1:
-    1. Permute Rows using CA-derived permutation
-    2. Permute Columns using CA-derived permutation
-    3. Permute Blocks using chaotic-derived permutation
+```cpp
+const size_t effective_threads = MAX_THREADS - 1;
+return (columns + effective_threads - 1) / effective_threads;
 ```
 
-### 5. Confusion-Diffusion Rounds
+With `MAX_THREADS = 64`, the effective block width is `63`, so the number of CML blocks is:
 
-For each round `r` from 1 to `N`:
-
-#### Step A: Chaotic Keystream Generation
-
-The keystream is generated using a **Coupled Map Lattice (CML)** with the **cosine-cosine chaotic map**:
-
-```
-f(x, r) = cos(π · (r · cos(π · x) - 0.5))
+```text
+numBlocks = ceil(cols / 63)
 ```
 
-The CML introduces spatial coupling between adjacent cells:
+This is the value used when generating or recovering the per-block hashes.
 
-```
-x_{i,t+1} = (1-ε) · f(x_{i,t}, r) + (ε/2) · [f(x_{i-1,t}, r) + f(x_{i+1,t}, r)]
-```
+### 3. CLI contract
 
-Where:
-- `x_{i,t}` is the state of cell `i` at time `t`
-- `r` is the chaos parameter (typically 2.5-3.0 for the cosine-cosine map)
-- `ε` is the coupling strength
-
-Additionally, a **Global Seed Mixing** step ensures cross-block diffusion:
-
-```
-global_seed_mix(): Update seeds based on mean-field coupling across all blocks
-```
-
-#### Step B: Keystream Permutation
-
-Apply the same permutation sequence to the keystream (2× iterations):
-
-```
-For j = 0 to 1:
-    1. Permute keystream rows
-    2. Permute keystream columns
-    3. Permute keystream blocks
-```
-
-#### Step C: Diffusion (XOR)
-
-Apply bitwise XOR between the image and the permuted keystream:
-
-```
-Image[i,j] = Image[i,j] ⊕ Keystream[i,j]
-```
-
-This is a symmetric operation: applying XOR twice with the same keystream recovers the original data.
-
-### 6. Final Confusion Phase
-
-Apply identical permutation sequence as the initial confusion (2× iterations):
-
-```
-For j = 0 to 1:
-    1. Permute Rows
-    2. Permute Columns
-    3. Permute Blocks
-```
-
-### 7. Integrity Hash Embedding
-
-**Purpose**: Store a hash of the original image for tamper detection during decryption.
-
-1. **Hash Calculation**: Compute a 16-bit hash from the original image
-2. **Position Generation**: Generate pseudo-random LSB positions using the cosine-cosine chaotic function seeded by password segment 2
-3. **Embedding**: Replace LSBs at chaotic positions with hash bits
-4. **Recovery Storage**: Store original LSB values in EXIF `UserComment` tag for lossless restoration
-
----
-
-## Decryption Process
-
-Decryption is the exact inverse of encryption:
-
-1. **Hash Extraction**: Extract embedded hash from LSBs, restore original LSBs from EXIF
-2. **Reverse Final Confusion**: Apply **inverse** permutations (Blocks⁻¹ → Columns⁻¹ → Rows⁻¹) ×2
-3. **Reverse Diffusion Rounds**: For each round:
-   - Regenerate identical keystream (deterministic from password)
-   - Apply same permutations to keystream
-   - XOR to reverse diffusion (XOR is self-inverse)
-4. **Reverse Initial Confusion**: Apply inverse permutations ×2
-5. **Postprocessing**: Unpad and restack channels to restore original format
-
----
-
-## Key Components
-
-| Component | Location | Description |
-|-----------|----------|-------------|
-| CLI Entry Point | `cuda/src/main.cu` | Command-line interface and orchestration |
-| Encryption Core | `cuda/src/encryption.cu` | Main encryption/decryption pipeline |
-| Auxiliary Functions | `cuda/src/encryption_aux.cu` | Permutation generation, keystream helpers |
-| GPU Kernels | `cuda/src/kernels.cu` | CUDA kernels for parallel operations |
-| Cellular Automata | `cuda/src/automata.cu` | Rule 30 CA implementation |
-| Steganography | `cuda/src/steganography.cpp` | LSB embedding with EXIF recovery |
-| Data Structures | `cuda/include/structs.cuh` | EncryptionParams, D_pointers definitions |
-
----
-
-## Build
-
-Build the C++/CUDA project from the repository root:
+The command-line interface keeps a fixed argument order. The main entry point expects the following arguments after the executable path and password:
 
 ```bash
-cd cuda
-make
+./bin/cipher.out <InputPath> <OutputPath> <Password> <Rounds> <Verbose(0/1)> <Mode(1=Enc/0=Dec)> <BlockSize> <AutoSteps> <TransLen>
 ```
+
+The program is designed to receive the exact argument count expected by the project; the order must be preserved.
+
+---
+
+## Build and execution
+
+### Build the CUDA project
+
+From the repository root:
+
+```bash
+make MODE=normal -j$(nproc)
+```
+
+Debug build:
+
+```bash
+make MODE=debug -j$(nproc)
+```
+
+### Batch validation on all repository images
+
+The repo includes a full batch runner:
+
+```bash
+./compile_and_execute.bash [rounds] [precision] [profile]
+```
+
+Example:
+
+```bash
+./compile_and_execute.bash 3 float 0
+```
+
+This script:
+
+- builds the project if necessary
+- scans every image under `repositorio/`
+- encrypts each image and stores the result under `cuda/bin/results/...`
+- decrypts each encrypted image back to verify the pipeline
+- reports the number of processed files and failures
+
+This preserves the original single-image flow while extending it to all images in the dataset.
+
+### Example encryption / decryption flow
+
+```bash
+./cuda/bin/cipher.out ./repositorio/set3/lena3.jpg ./cuda/bin/salida.tif password 3 1 1 8 20 10
+./cuda/bin/cipher.out ./cuda/bin/salida.tif ./cuda/bin/salidaC.tif password 3 0 0 8 20 10
+```
+
+---
+
+## Chaotic model default
+
+The default model used across the python analysis tooling is the cosine-cosine map. The project keeps compatibility with older names and aliases, but the canonical default is now:
+
+```text
+cosine-cosine
+```
+
+This is the model exposed by the Python chaos selector and the plotting scripts when no explicit map is passed.
+
+---
+
+## Python analysis tools
+
+The Python folder contains scripts for chaotic analysis, CML study, and statistical validation.
+
+The repository-level launcher executes all of them in headless mode without modifying the originals:
+
+```bash
+cd python
+./run_all.sh --help
+```
+
+Useful examples:
+
+```bash
+./run_all.sh --only bifurcacion,lyapunov
+./run_all.sh --stats ./repositorio/set3/lena3.jpg
+./run_all.sh --output-dir ./python/results
+```
+
+This launcher:
+
+- sets `MPLBACKEND=Agg` for non-interactive execution
+- runs all configured analyses or only a selected subset
+- records logs under the output directory
+- keeps the original `run.sh` scripts unchanged
+
+---
+
+## Security and performance notes
+
+- The CML keystream generation is deterministic for a given password and configuration.
+- The per-block hash prevents a single global hash from being reused across every block.
+- The pipeline is optimized for CUDA execution, while the Python tools focus on mathematical analysis and validation.
+- The project relies on OpenCV, CUDA, and the project toolchain described by the Makefile.
+
+---
+
+## Repository notes
+
+- `compile_and_execute.bash` is the project batch validation entry point for the CUDA pipeline.
+- `python/run_all.sh` is the project batch entry point for the Python analysis suite.
+- `Chaos_Generator.py` centralizes the chaos-map selection and supports aliases while defaulting to the cosine-cosine map.
+
+If you want to extend the cipher, keep the current CLI contract intact and validate both the encrypt and decrypt paths with the repository images before merging changes.
 
 Binary: `cuda/bin/cipher.out`
 

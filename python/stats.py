@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import sys
 os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
 os.environ['CRYPTODOME_DISABLE_AESNI'] = '1'
 
@@ -761,11 +762,68 @@ def generate_random_password(length=16, binary=False):
         return ''.join(random.choices('01', k=length))
     return ''.join(random.choices(string.ascii_letters + string.digits, k=length))
 
+def _as_single_channel(img):
+    if img is None:
+        return None
+    if img.ndim == 3:
+        if img.shape[2] == 4:
+            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return img.astype(np.uint8)
+
+
+def evaluate_chaotic_cipher_metrics(original_img, cipher_img, second_cipher_img=None):
+    """Return the set of metrics that matter most for a chaotic image cipher.
+
+    This integrates the standalone script's evaluation logic into the project
+    statistics suite so the same metrics are reported from stats.py.
+    """
+    original_gray = _as_single_channel(original_img)
+    cipher_gray = _as_single_channel(cipher_img)
+    second_gray = _as_single_channel(second_cipher_img) if second_cipher_img is not None else None
+
+    entropy_cipher = CryptoMetrics.calculate_global_entropy(cipher_gray)
+    chi2_val, chi2_p = CryptoMetrics.calculate_chi_square(cipher_gray)
+    corr = CryptoMetrics.calculate_correlations_full(cipher_gray)
+    npcr, uaci = CryptoMetrics.calculate_npcr_uaci(original_gray, cipher_gray)
+
+    metrics = {
+        'entropy_cipher': entropy_cipher,
+        'chi2': chi2_val,
+        'chi2_p_value': chi2_p,
+        'corr_horizontal': corr[0],
+        'corr_vertical': corr[1],
+        'corr_diagonal': corr[2],
+        'npcr': npcr,
+        'uaci': uaci,
+    }
+
+    if second_gray is not None:
+        metrics['key_sensitivity'] = float(np.mean(cipher_gray != second_gray))
+    else:
+        metrics['key_sensitivity'] = None
+
+    return metrics
+
 # --- 4. MAIN ---
 def main():
+    argv = sys.argv[1:]
+
+    # Backward-compatible support for the common call pattern:
+    #   ./stats.py ./cuda/bin/cipher.out repositorio/set3/lena3.jpg
+    # while also supporting the modern form:
+    #   ./stats.py repositorio/set3/lena3.jpg
+    if len(argv) >= 2 and not argv[0].startswith('-') and not argv[1].startswith('-'):
+        first = argv[0]
+        second = argv[1]
+        if os.path.exists(first) and os.path.isfile(first) and not os.path.isdir(first):
+            if first.endswith((".out", ".exe", ".bin")) or "cipher" in os.path.basename(first):
+                argv = [second] + argv[2:]
+                sys.argv = [sys.argv[0], "--exe", first] + argv
+
     parser = argparse.ArgumentParser()
-    parser.add_argument("input", help="Path to the input image")
-    parser.add_argument("--exe", help="Path to the executable", default="cuda/bin/cipher.out")
+    parser.add_argument("input", nargs="?", help="Path to the input image")
+    parser.add_argument("--exe", help="Path to the executable", default=os.path.join("cuda", "bin", "cipher.out"))
     parser.add_argument("--password", help="Use this password instead of random ones")
     # Optional algorithm parameters
     parser.add_argument("--rounds", type=int, default=3, help="Number of encryption rounds")
@@ -777,7 +835,10 @@ def main():
     parser.add_argument("--seed", help="Seed for random password generation")
     parser.add_argument("--runs", type=int, default=5, help="Number of runs with different passwords")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if not args.input:
+        parser.error("Se requiere una imagen de entrada. Ejemplo: ./python/stats.py repositorio/set3/lena3.jpg")
 
     if not os.path.exists(args.input):
         print(f"[!] Input file {args.input} not found.")
@@ -1056,6 +1117,12 @@ def main():
         )
         (npcr_k_sample, uaci_k_sample), key_diff_img = tester_final_key_sens.diff_attack_key_sensitivity()
 
+        chaotic_eval = evaluate_chaotic_cipher_metrics(
+            tester_final.original_img,
+            last_ciph,
+            key_diff_img,
+        )
+
         # Occlusion Attack (One final sample)
         occ_input, occ_output = tester.occlusion_attack(last_ciph)
 
@@ -1090,6 +1157,18 @@ def main():
         print("\n" + "="*85)
         print(f" FINAL CRYPTOGRAPHIC REPORT (Across {args.runs} runs) ")
         print("="*85)
+
+        print("\n[Chaotic cipher evaluation]")
+        print(tabulate([
+            ["Entropy", f"{chaotic_eval['entropy_cipher']:.4f}", "Ideal ~ 7.99"],
+            ["Hist. Chi-square", f"{chaotic_eval['chi2']:.4f}", f"P={chaotic_eval['chi2_p_value']:.4f}"],
+            ["Corr H", f"{chaotic_eval['corr_horizontal']:.4f}", "Ideal ~ 0"],
+            ["Corr V", f"{chaotic_eval['corr_vertical']:.4f}", "Ideal ~ 0"],
+            ["Corr D", f"{chaotic_eval['corr_diagonal']:.4f}", "Ideal ~ 0"],
+            ["NPCR", f"{chaotic_eval['npcr']:.4f}%", "Ideal > 99.0%"],
+            ["UACI", f"{chaotic_eval['uaci']:.4f}%", "Ideal ~ 33%"],
+            ["Key sensitivity", "N/A" if chaotic_eval['key_sensitivity'] is None else f"{chaotic_eval['key_sensitivity']:.4f}", "Ideal ~ 0.5"]
+        ], headers=["Metric", "Chaotic cipher", "Reference"], tablefmt="grid"))
 
         headers = ["Metric", "Original", "Chaotic scheme", "AES-ECB (SW)", "AES-CBC (SW)", "AES-CTR (SW)", "ASCON-128 (SW)", "Ideal Ref"]
         

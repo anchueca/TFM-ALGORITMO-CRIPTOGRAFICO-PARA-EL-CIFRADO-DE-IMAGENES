@@ -31,7 +31,6 @@ __device__ unsigned char convertToBitStream(double value) {
 __device__ unsigned char convertToBitStream(float value) {
   unsigned int x = __float_as_uint(value);
   // Binary XOR reduction
-  x ^= (x >> 16);
   x ^= (x >> 8);
   return (unsigned char)(x & 0xFF);
 }
