@@ -26,7 +26,7 @@ __device__ __forceinline__ CoupledResult coupled_map(Real c_next, Real *r_next,
   Real l_influence = rest - r_influence;
 
   CoupledResult res;
-  res.mixed = (c_next * v1) + (*r_next * r_influence) + (*l_next * l_influence);
+  res.mixed = (c_next * v1) + (*r_next * l_influence) + (*l_next * r_influence);
 
   unsigned char noise = convertToBitStream(c_next);
   unsigned short noise16 = (noise << 8) | noise;
@@ -139,7 +139,7 @@ __global__ void fused_permutation_xor_kernel(
   }
 }
 
-__global__ void generate_automata_chaotic(const unsigned int *d_automata_state,
+__global__ void generate_automata_chaotic(const unsigned short *d_automata_state,
                                           unsigned short *d_chaotic_values,
                                           unsigned int *indices,
                                           size_t block_length) {
@@ -147,18 +147,8 @@ __global__ void generate_automata_chaotic(const unsigned int *d_automata_state,
   if (idx >= block_length)
     return;
 
-  unsigned int val = __ldg(&d_automata_state[idx]);
-  int base_idx = idx << 1; // idx * 2
-
-  // Split 32-bit value into two 16-bit values
-  d_chaotic_values[base_idx] =
-      static_cast<unsigned short>(val >> 16); // High 16 bits
-  d_chaotic_values[base_idx + 1] =
-      static_cast<unsigned short>(val & 0xFFFF); // Low 16 bits
-
-  // Initialize indices for sorting
-  indices[base_idx] = base_idx;
-  indices[base_idx + 1] = base_idx + 1;
+  d_chaotic_values[idx] = __ldg(&d_automata_state[idx]);
+  indices[idx] = idx;
 }
 
 __global__ void deinterleave_channels_kernel(const unsigned char *input,
@@ -254,8 +244,8 @@ __global__ void keystream_generation_parallel(
   const bool is_active = (tid < current_block_length);
 
   Real *c_seed = nullptr;
-  Real *r_seed = nullptr;
-  Real *l_seed = nullptr;
+  Real *left_seed = nullptr;
+  Real *right_seed = nullptr;
 
   unsigned short cellular_automata_value;
   size_t state_idx;
@@ -264,15 +254,13 @@ __global__ void keystream_generation_parallel(
 
   if (is_active) {
     c_seed = &s_seeds[tid];
-    r_seed = &s_seeds[tid == 0 ? current_block_length - 1 : tid - 1];
-    l_seed = &s_seeds[tid == current_block_length - 1 ? 0 : tid + 1];
+    left_seed = &s_seeds[tid == 0 ? current_block_length - 1 : tid - 1];
+    right_seed = &s_seeds[tid == current_block_length - 1 ? 0 : tid + 1];
 
     if (tid == 0) { // Special seed for perturbation
       state_idx = img_dimensions.cols + blockIdx.x;
       *c_seed = __ldg(&d_seeds[state_idx]);
-      cellular_automata_value = d_chaotic_values_for_permutation != nullptr
-                                    ? __ldg(&image_automata_state[0])
-                                    : __ldg(&image_automata_state[blockIdx.x]);
+      cellular_automata_value = __ldg(&image_automata_state[blockIdx.x]);
     } else {
       state_idx = x - (blockIdx.x + 1);
       *c_seed = __ldg(&d_seeds[state_idx]);
@@ -302,7 +290,8 @@ __global__ void keystream_generation_parallel(
     if (is_active) {
       {
         CoupledResult _cr =
-            coupled_map(next_val, r_seed, l_seed, cellular_automata_value);
+            coupled_map(next_val, left_seed, right_seed,
+                        cellular_automata_value);
         next_val = _cr.mixed;
         cellular_automata_value = _cr.new_ca;
       }

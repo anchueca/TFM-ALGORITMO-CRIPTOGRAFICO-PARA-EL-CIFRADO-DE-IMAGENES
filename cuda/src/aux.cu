@@ -87,11 +87,11 @@ calculate_password(const std::string &input, Image_dimensions img_dimensions,
   int bytes_for_columns = img_dimensions.cols * 2;
   int bytes_for_blocks = num_blocks_permutations * 4;
 
-  // IMPORTANT: bytes_for_flow must match the allocation in
-  // generate_flow_stream_parallel numBlocks is (cols + 254) / 255 (255
-  // effective threads)
-  int numBlocks = (img_dimensions.cols + MAX_THREADS - 2) / MAX_THREADS - 1;
-  int bytes_for_flow = (img_dimensions.cols + numBlocks) * 4;
+  // Keep the key-derived seed and parameter arrays aligned with the CML grid.
+  const size_t numBlocks = calculate_cml_blocks(img_dimensions.cols);
+  // bytes_for_blocks contributes one seed to password_segments[1], so the
+  // flow segment supplies only the remaining cols + numBlocks - 1 values.
+  int bytes_for_flow = (img_dimensions.cols + numBlocks - 1) * 4;
 
   // Total length
   int bytes_for_stego = 8; // 64 bits for stego seed
@@ -243,12 +243,16 @@ bytes_to_bits(const std::vector<unsigned char> &bytes) {
 }
 
 static std::vector<bool> hex_to_bits_local(const std::string &hex_str) {
+  if (hex_str.size() % 2 != 0)
+    throw std::invalid_argument("Recovery hex must contain complete bytes");
+
   std::vector<bool> bits;
   for (size_t i = 0; i < hex_str.size(); i += 2) {
-    if (i + 1 >= hex_str.size())
-      break;
     std::string byte_str = hex_str.substr(i, 2);
-    uint8_t byte = (uint8_t)std::stoi(byte_str, nullptr, 16);
+    size_t parsed = 0;
+    uint8_t byte = static_cast<uint8_t>(std::stoul(byte_str, &parsed, 16));
+    if (parsed != byte_str.size())
+      throw std::invalid_argument("Recovery hex contains a non-hex character");
     for (int j = 0; j < 8; ++j) {
       bits.push_back((byte >> j) & 1);
     }
@@ -261,15 +265,31 @@ extract_message_caos(cv::Mat &image,
                     const std::vector<unsigned char> &stego_key,
                     const std::string &input_path,
                     const std::string &exif_hex) {
+  const size_t expected_bits = calculate_cml_blocks(image.cols) * 16;
   std::vector<bool> key_bits = bytes_to_bits(stego_key);
   std::vector<bool> msg_bits;
 
   if (!exif_hex.empty()) {
     std::vector<bool> recovery_bits = hex_to_bits_local(exif_hex);
+    if (recovery_bits.size() != expected_bits) {
+      throw std::invalid_argument(
+          "Recovery hex length does not match the expected hash length");
+    }
     msg_bits = extract_message_caos(image, recovery_bits, key_bits);
   } else {
-    msg_bits = extract_message_caos_with_exif(image, key_bits, input_path);
+    msg_bits = extract_message_caos_with_exif(
+        image, key_bits, input_path, expected_bits);
+    if (msg_bits.empty()) {
+      std::cerr << "[WARNING] Recovery EXIF is unavailable or invalid; "
+                   "extracting hash bits directly from image LSBs. The "
+                   "original ciphertext LSBs cannot be restored, so exact "
+                   "decryption is not guaranteed.\n";
+      msg_bits = extract_message_caos_from_image(image, key_bits, expected_bits);
+    }
   }
+
+  if (msg_bits.size() != expected_bits)
+    throw std::runtime_error("Failed to extract the expected image hash length");
 
   std::vector<unsigned short> hashes;
   hashes.reserve(msg_bits.size() / 16);

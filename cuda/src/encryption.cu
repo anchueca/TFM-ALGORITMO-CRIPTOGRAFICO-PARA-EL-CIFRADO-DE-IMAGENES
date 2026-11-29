@@ -37,8 +37,6 @@ void print_encryption_report(const cv::Mat &image,
   std::cout << "  " << std::left << std::setw(25)
             << "Block Size:" << params.block_size << " px" << std::endl;
   std::cout << "  " << std::left << std::setw(25)
-            << "CA Evolution Steps:" << params.automata_steps << std::endl;
-  std::cout << "  " << std::left << std::setw(25)
             << "CML Transition Period:" << params.transition_length
             << std::endl;
   std::cout << "\n [GRID ARCHITECTURE]" << std::endl;
@@ -71,7 +69,7 @@ void allocate_and_transfer_image(D_pointers &d_pointers, cv::Mat &image,
                  "cudaMemcpy failed to device");
 
   // Pre-allocate pooled scratch memory to eliminate runtime allocations
-  const size_t num_keys = image.cols * 2;
+  const size_t num_keys = image.cols;
   checkCudaError(cudaMalloc(&d_pointers.d_pool_chaotic_values, num_keys * sizeof(unsigned short)),
                  "cudaMalloc failed for d_pool_chaotic_values");
   checkCudaError(cudaMalloc(&d_pointers.d_pool_indices, num_keys * sizeof(unsigned int)),
@@ -132,7 +130,10 @@ __host__ void encrypt_image(cv::Mat &image,
     std::cout << " > Initializing Cellular Automata and CML Parameters..."
               << std::endl;
 
-  size_t size = img_dimensions.cols * 2 * 8 * sizeof(unsigned char);
+  const size_t size = img_dimensions.cols * sizeof(unsigned short);
+  if (password[0].size() != size) {
+    throw std::runtime_error("Invalid CA key segment length");
+  }
 
   checkCudaError(cudaMalloc(&d_pointers.d_automata_state, size),
                  "ECA d_automata_state cudaMalloc failed");

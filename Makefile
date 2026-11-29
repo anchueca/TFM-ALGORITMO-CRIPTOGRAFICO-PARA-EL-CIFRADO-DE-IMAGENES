@@ -48,15 +48,17 @@ $(TARGET):  $(OBJS)
 
 # .cu compilation
 $(SRC_DIR)/%.o: $(SRC_DIR)/%.cu
-	$(NVCC) $(NVCCFLAGS) $(CXXINCLUDES) -dc $< -o $@
+	$(NVCC) $(NVCCFLAGS) $(CXXINCLUDES) -MMD -MP -MF $(@:.o=.d) -dc $< -o $@
 
 # .cpp compilation (C++ files like steganography)
 $(SRC_DIR)/%.o: $(SRC_DIR)/%.cpp
-	$(NVCC) $(NVCCFLAGS) $(CXXINCLUDES) -dc $< -o $@
+	$(NVCC) $(NVCCFLAGS) $(CXXINCLUDES) -MMD -MP -MF $(@:.o=.d) -dc $< -o $@
 
 # clean
 clean:
-	rm -rf $(BIN_DIR) $(SRC_DIR)/*.o
+	rm -rf $(BIN_DIR) $(SRC_DIR)/*.o $(SRC_DIR)/*.d
 
 clean_objs:
-	rm -f $(SRC_DIR)/*.o
+	rm -f $(SRC_DIR)/*.o $(SRC_DIR)/*.d
+
+-include $(OBJS:.o=.d)

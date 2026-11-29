@@ -60,8 +60,13 @@ __global__ void bitonic_sort_step_kernel(Real *values, unsigned int *indices,
     // (i & k) != 0 -> Descending
     bool ascending = ((i & k) == 0);
 
-    // Swap logic
-    if ((ascending && v1 > v2) || (!ascending && v1 < v2)) {
+     const bool equal_values = v1 == v2;
+     const bool swap = ascending
+                    ? (v1 > v2 ||
+                      (equal_values && indices[i] > indices[ixj]))
+                    : (v1 < v2 ||
+                      (equal_values && indices[i] < indices[ixj]));
+     if (swap) {
       // Swap values (keys)
       values[i] = v2;
       values[ixj] = v1;
@@ -103,7 +108,13 @@ __global__ void bitonic_sort_shared_kernel(const Real *__restrict__ d_values,
           Real v1 = s_values[i];
           Real v2 = s_values[ixj];
 
-          if ((ascending && v1 > v2) || (!ascending && v1 < v2)) {
+           const bool equal_values = v1 == v2;
+           const bool swap = ascending
+                          ? (v1 > v2 ||
+                            (equal_values && s_indices[i] > s_indices[ixj]))
+                          : (v1 < v2 ||
+                            (equal_values && s_indices[i] < s_indices[ixj]));
+           if (swap) {
             s_values[i] = v2;
             s_values[ixj] = v1;
 
@@ -298,7 +309,13 @@ __global__ void batched_bitonic_step_kernel(int *values, unsigned int *indices,
 
     bool ascending = ((i_local_real & k) == 0);
 
-    if ((ascending && v1 > v2) || (!ascending && v1 < v2)) {
+     const bool equal_values = v1 == v2;
+     const bool swap = ascending
+                    ? (v1 > v2 ||
+                      (equal_values && indices[i] > indices[ixj]))
+                    : (v1 < v2 ||
+                      (equal_values && indices[i] < indices[ixj]));
+     if (swap) {
       // Swap Values
       values[i] = v2;
       values[ixj] = v1;

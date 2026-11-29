@@ -10,6 +10,8 @@
 #include <libexif/exif-tag.h>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
+#include <unordered_set>
 
 static double bits_to_seed(const std::vector<bool> &bits) {
   if (bits.empty())
@@ -36,6 +38,42 @@ static double bits_to_seed(const std::vector<bool> &bits) {
 static double chaotic_cosine(double x, double r) {
   double t = r + 3.0 * x * x;
   return fabs(cos(M_PI * r * cos(M_PI * t) * t));
+}
+
+std::vector<size_t> generate_traversal_positions(
+    size_t message_length, size_t image_bytes, const std::vector<bool> &key) {
+  if (message_length == 0 || image_bytes == 0)
+    return {};
+  if (message_length > image_bytes)
+    throw std::invalid_argument("LSB message exceeds available image bytes");
+
+  std::vector<size_t> jumps(message_length);
+  double state = bits_to_seed(key);
+  size_t initial_position = 1;
+  bool has_nonzero_jump = false;
+  for (size_t index = 0; index < message_length; ++index) {
+    state = chaotic_cosine(state, 2.5);
+    jumps[index] = static_cast<size_t>(state * 255.0);
+    if (jumps[index] != 0) {
+      initial_position = (initial_position * jumps[index]) % image_bytes;
+      has_nonzero_jump = true;
+    }
+  }
+  if (!has_nonzero_jump)
+    initial_position = 0;
+
+  std::vector<size_t> positions(message_length);
+  std::unordered_set<size_t> selected;
+  selected.reserve(message_length);
+  size_t position = initial_position;
+  for (size_t index = 0; index < message_length; ++index) {
+    size_t candidate = (position + jumps[index] + 1) % image_bytes;
+    while (!selected.insert(candidate).second)
+      candidate = (candidate + 1) % image_bytes;
+    positions[index] = candidate;
+    position = candidate;
+  }
+  return positions;
 }
 
 /**
@@ -155,29 +193,9 @@ std::vector<bool> embed_message_caos(cv::Mat &image,
   if (M == 0)
     return std::vector<bool>();
 
+  const std::vector<size_t> positions =
+      generate_traversal_positions(N, M, key);
   std::vector<bool> R(N);
-  double x = bits_to_seed(key);
-  std::vector<int> H(N);
-
-  // 1 & 2. Generate chaotic sequence using cosine-cosine map and quantize to
-  // [0, 255]
-  double r_param = 2.5; // Chaotic parameter for cosine-cosine map
-  for (size_t i = 0; i < N; ++i) {
-    x = chaotic_cosine(x, r_param);
-    H[i] = (int)(x * 255.0);
-  }
-
-  // 3. Initial position p0: Product of non-zero H elements mod M
-  long long p0 = 1;
-  bool has_nonzero = false;
-  for (int h : H) {
-    if (h != 0) {
-      p0 = (p0 * h) % M;
-      has_nonzero = true;
-    }
-  }
-  if (!has_nonzero)
-    p0 = 0;
 
   // Ensure the image is continuous for flat indexing
   cv::Mat flat;
@@ -189,17 +207,14 @@ std::vector<bool> embed_message_caos(cv::Mat &image,
   uint8_t *data = flat.ptr<uint8_t>(0);
 
   // 4 & 5. Insertion and Recovery Bit generation
-  long long current_p = p0;
   for (size_t n = 0; n < N; ++n) {
-    // pn = pn-1 + Hn + 1 (mod M)
-    current_p = (current_p + H[n] + 1) % M;
-
-    uint8_t byte_val = data[current_p];
+    const size_t position = positions[n];
+    uint8_t byte_val = data[position];
     bool original_lsb = byte_val & 1;
     bool message_bit = message[n];
 
     // Substitution of LSB
-    data[current_p] = (byte_val & 0xFE) | (message_bit ? 1 : 0);
+    data[position] = (byte_val & 0xFE) | (message_bit ? 1 : 0);
 
     // Recovery bit: original_lsb XOR message_bit
     R[n] = original_lsb ^ message_bit;

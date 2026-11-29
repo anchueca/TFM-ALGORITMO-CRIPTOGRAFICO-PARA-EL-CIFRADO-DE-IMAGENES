@@ -12,24 +12,25 @@ This file contains concise, actionable guidance to help AI coding agents be prod
   - `repositorio/` — sample image datasets used during development.
 
 - **Build & run (C++/CUDA):**
-  - Build (normal): `cd c++ && make` (there is a VS Code task: "Build Normal").
-  - Build (debug): `cd c++ && make MODE=debug` (adds `-G -g -O0`).
-  - Binary: `c++/bin/cipher.out` (created by the Makefile).
-  - Quick runner: `c++/compile_and_execute.bash` demonstrates a full encrypt+decrypt run.
+  - Build (normal): `make MODE=normal -j$(nproc)` from the repository root.
+  - Build (debug): `make MODE=debug -j$(nproc)` (adds `-G -g -O0`).
+  - Binary: `cuda/bin/cipher.out` (created by the Makefile).
+  - Quick runner: `./compile_and_execute.bash` runs encrypt/decrypt validation.
 
 - **CLI usage (important — fixed arg order):**
-  - Signature (exact 10 numeric args expected after paths/password):
-    `./bin/cipher.out <InputPath> <OutputPath> <Password> <Rounds> <Verbose(0/1)> <Mode(1=Enc/0=Dec)> <BlockSize> <AutoSteps> <TransLen>`
-  - `main.cu` enforces `required_args == 11` (program name + 10 arguments). Keep this ordering and types.
+  - Signature:
+    `./cuda/bin/cipher.out <InputPath> <OutputPath> <Password> <Rounds> <Mode(1=Enc/0=Dec)> <BlockSize> <TransLen> <Verbose(0/1)> <Bitstring(0/1)> [RecoveryHex]`
+  - `main.cu` requires 9 arguments after the executable, plus optional `RecoveryHex`. Keep this ordering.
+    `./cuda/bin/cipher.out ../repositorio/set3/lena3.jpg ./cuda/bin/salida.tif password 3 1 8 10 1 0`
   - Example encrypt (from `compile_and_execute.bash`):
-    `./bin/cipher.out ../repositorio/set3/lena3.jpg ./bin/salida.tif password 3 1 1 8 20 10`
+    `./cuda/bin/cipher.out ../repositorio/set3/lena3.jpg ./cuda/bin/salida.tif password 3 1 8 10 1 0`
 
 - **Key data structures & semantics:**
-  - `EncryptionParams` (see `c++/include/structs.cuh`): `rounds`, `block_size`, `automata_steps`, `transition_length` — these control algorithm phases.
+  - `EncryptionParams` (see `cuda/include/structs.cuh`): `rounds`, `block_size`, `transition_length` — these control algorithm phases.
   - Image handling: code uses `cv::imread(..., IMREAD_UNCHANGED)` and explicitly unstacks/stacks RGB channels inside `encrypt_image` (see `encryption.cuh`). Don’t change channel handling without verifying restacking logic.
 
 - **CUDA & toolchain notes:**
-  - `Makefile` uses `nvcc` and explicitly sets `-ccbin g++-12`. Ensure `g++-12` and a compatible CUDA toolkit are available when building.
+  - `Makefile` uses `nvcc` and explicitly sets `-ccbin g++-14`. Ensure `g++-14` and a compatible CUDA toolkit are available when building.
   - Linking: OpenCV via `pkg-config --libs opencv4`, plus `-lssl -lcrypto -lcudart`.
 
 - **Python environment:**

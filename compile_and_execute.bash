@@ -73,7 +73,7 @@ process_image() {
         echo "[SCRIPT] Profiling output: $nsys_out"
     fi
     if ! encrypt_output=$("${encrypt_cmd[@]}" ./cuda/bin/cipher.out \
-        "$input_path" "$encrypted_path" password9 "$ROUNDS" 1 8 20 10 1 0 2>&1); then
+        "$input_path" "$encrypted_path" password9 "$ROUNDS" 1 8 10 1 0 2>&1); then
         echo "$encrypt_output"
         echo "[ERROR] Encryption failed for $input_path"
         return 1
@@ -99,7 +99,7 @@ process_image() {
         echo "[SCRIPT] Profiling output: $nsys_out"
     fi
     if ! "${decrypt_cmd[@]}" ./cuda/bin/cipher.out \
-        "$encrypted_path" "$decrypted_path" password9 "$ROUNDS" 0 8 20 10 0 0 "$recovery_hex"; then
+        "$encrypted_path" "$decrypted_path" password9 "$ROUNDS" 0 8 10 0 0 "$recovery_hex"; then
         echo "[ERROR] Decryption failed for $input_path"
         return 1
     fi

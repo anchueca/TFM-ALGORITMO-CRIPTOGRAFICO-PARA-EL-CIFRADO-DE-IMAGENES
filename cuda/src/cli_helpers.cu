@@ -9,8 +9,12 @@ void print_usage(const char *prog_name) {
   cout << "Usage: " << prog_name
        << " <InputPath> <OutputPath|SHOW|STDOUT> <Password> "
        << "<Rounds> <Mode(1=Enc/0=Dec)> <BlockSize> "
-       << "<AutoSteps> <TransLen> <Verbose(0/1)> <Bitstring(0/1)> "
-       << "[ExifHex]" << endl;
+       << "<TransLen> <Verbose(0/1)> <Bitstring(0/1)> "
+             << "[RecoveryHex]" << endl;
+        cout << "  RecoveryHex : Optional LSB recovery data for decryption; when omitted, "
+          "the program reads EXIF UserComment and otherwise extracts the hash "
+          "directly from image LSBs (without exact ciphertext restoration)."
+             << endl;
   cout << "\nOutput Options:" << endl;
   cout << "  <Path>   : Saves to file (e.g., output.tif)" << endl;
   cout << "  SHOW     : Opens a window with the result (Requires GUI)" << endl;
@@ -19,8 +23,8 @@ void print_usage(const char *prog_name) {
 }
 
 bool parse_arguments(int argc, char **argv, AppConfig &config) {
-  const size_t min_args = 11;
-  const size_t max_args = 12;
+  const size_t min_args = 10;
+  const size_t max_args = 11;
   if (argc < min_args || argc > max_args) {
     cerr << "[ERROR] Invalid number of arguments! " << argc << " received, "
          << "expected " << min_args << " or " << max_args << "." << endl;
@@ -34,10 +38,9 @@ bool parse_arguments(int argc, char **argv, AppConfig &config) {
     config.params.rounds = stoi(argv[4]);
     config.encrypt = (strcmp(argv[5], "1") == 0);
     config.params.block_size = stoi(argv[6]);
-    config.params.automata_steps = stoi(argv[7]);
-    config.params.transition_length = stoi(argv[8]);
-    config.verbose = (strcmp(argv[9], "1") == 0);
-    config.use_raw_key = (strcmp(argv[10], "1") == 0);
+    config.params.transition_length = stoi(argv[7]);
+    config.verbose = (strcmp(argv[8], "1") == 0);
+    config.use_raw_key = (strcmp(argv[9], "1") == 0);
 
     if (config.output_arg == "SHOW" || config.output_arg == "NULL") {
       config.output_mode = OutputMode::DISPLAY_WINDOW;
@@ -48,8 +51,8 @@ bool parse_arguments(int argc, char **argv, AppConfig &config) {
       config.output_mode = OutputMode::FILE_SAVE;
     }
 
-    if (argc == 12) {
-      config.exif_hex = argv[11];
+    if (argc == 11) {
+      config.exif_hex = argv[10];
     }
   } catch (const std::exception &e) {
     cerr << "[ERROR] Parsing arguments failed: " << e.what() << endl;

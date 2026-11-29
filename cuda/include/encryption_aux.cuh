@@ -109,7 +109,7 @@ __host__ void generate_permutation_block(D_pointers &d_pointers,
  * @return Device pointer to the permutation array (caller must free).
  */
 __host__ unsigned int *
-generate_automata_permutations(unsigned int *d_automata_state,
+generate_automata_permutations(unsigned short *d_automata_state,
                                const size_t block_length, bool verbose,
                                D_pointers *d_pointers = nullptr);
 

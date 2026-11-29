@@ -24,11 +24,6 @@
  *   - Must divide image dimensions evenly (partial blocks handled
  * automatically)
  *
- * - @b automata_steps: Number of evolution steps for elementary cellular
- * automata.
- *   - More steps = more random permutations, higher initialization overhead
- *   - Used to generate row and column permutations
- *
  * - @b transition_length: Number of iterations for chaotic flow permutation
  * generation.
  *   - More transitions = better mixing of chaotic sequences
@@ -40,7 +35,6 @@
  * params.rounds = 3;
  * params.block_size = 8;
  * params.precision_level = 4;
- * params.automata_steps = 20;
  * params.transition_length = 10;
  * @endcode
  *
@@ -58,7 +52,6 @@ using Real = float;
 struct EncryptionParams {
   size_t rounds;
   size_t block_size;
-  size_t automata_steps;
   size_t transition_length;
     std::vector<unsigned short> image_hash;
 };
@@ -129,7 +122,7 @@ struct D_pointers {
   unsigned int *d_permutation_vector_inverse = nullptr;
   Real *d_chaotic_values_for_permutation =
       nullptr; // For block permutation generation
-  unsigned int *d_automata_state =
+    unsigned short *d_automata_state =
       nullptr; // For automata iteration in flow generation
   unsigned short *d_image_automata_state =
       nullptr; // Automata state for extra seeds. The same in all blocks.

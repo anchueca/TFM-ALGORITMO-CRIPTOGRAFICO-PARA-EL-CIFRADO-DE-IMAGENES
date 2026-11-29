@@ -2,9 +2,13 @@
 #define STEGANOGRAPHY_HPP
 
 #include <cstdint>
+#include <cstddef>
 #include <opencv2/core.hpp>
 #include <string>
 #include <vector>
+
+std::vector<size_t> generate_traversal_positions(
+    size_t message_length, size_t image_bytes, const std::vector<bool> &key);
 
 /**
  * @brief Embeds a message into an image using chaos-based steganography.
@@ -42,6 +46,10 @@ std::vector<bool> extract_message_caos(cv::Mat &image,
                                        const std::vector<bool> &recovery_info,
                                        const std::vector<bool> &key);
 
+std::vector<bool> extract_message_caos_from_image(
+    const cv::Mat &image, const std::vector<bool> &key,
+    size_t message_length);
+
 /**
  * @brief Extracts a hidden message using recovery info from EXIF metadata.
  * @param image The image with hidden information.
@@ -51,6 +59,7 @@ std::vector<bool> extract_message_caos(cv::Mat &image,
  */
 std::vector<bool> extract_message_caos_with_exif(cv::Mat &image,
                                                  const std::vector<bool> &key,
-                                                 const std::string &input_path);
+                                                 const std::string &input_path,
+                                                 size_t expected_message_length);
 
 #endif

@@ -24,29 +24,20 @@ static double bits_to_seed(const std::vector<bool> &bits) {
   return d;
 }
 
-static double logistic_map(double x, double r = 3.999) {
-  return r * x * (1.0 - x);
-}
-
-/**
- * @brief Cosine-Cosine chaotic function (same as used in encryption).
- * Matches the chaotic_functio used in the main encryption pipeline.
- */
-static double chaotic_cosine(double x, double r) {
-  double t = r + 3.0 * x * x;
-  return fabs(cos(M_PI * r * cos(M_PI * t) * t));
-}
-
 /**
  * @brief Converts a hex string back to vector<bool>.
  */
 static std::vector<bool> hex_to_bits(const std::string &hex_str) {
+  if (hex_str.size() % 2 != 0)
+    throw std::invalid_argument("Recovery metadata has an odd hex length");
+
   std::vector<bool> bits;
   for (size_t i = 0; i < hex_str.size(); i += 2) {
-    if (i + 1 >= hex_str.size())
-      break;
     std::string byte_str = hex_str.substr(i, 2);
-    uint8_t byte = (uint8_t)std::stoi(byte_str, nullptr, 16);
+    size_t parsed = 0;
+    uint8_t byte = static_cast<uint8_t>(std::stoul(byte_str, &parsed, 16));
+    if (parsed != byte_str.size())
+      throw std::invalid_argument("Recovery metadata contains invalid hex");
     for (int j = 0; j < 8; ++j) {
       bits.push_back((byte >> j) & 1);
     }
@@ -70,10 +61,21 @@ static std::vector<bool> read_recovery_metadata(const std::string &input_path) {
                                             EXIF_TAG_USER_COMMENT);
 
   if (entry && entry->data) {
-    std::string recovery_hex((char *)entry->data);
-    recovery_bits = hex_to_bits(recovery_hex);
-    std::cout << "Read recovery metadata from EXIF (hex: " << recovery_hex
-              << ")\n";
+    std::string recovery_hex(reinterpret_cast<const char *>(entry->data),
+                             entry->size);
+    while (!recovery_hex.empty() && recovery_hex.back() == '\0')
+      recovery_hex.pop_back();
+    const std::string ascii_prefix("ASCII\0\0\0", 8);
+    if (recovery_hex.compare(0, ascii_prefix.size(), ascii_prefix) == 0)
+      recovery_hex.erase(0, ascii_prefix.size());
+
+    try {
+      recovery_bits = hex_to_bits(recovery_hex);
+      std::cerr << "Read recovery metadata from EXIF.\n";
+    } catch (const std::exception &error) {
+      std::cerr << "Warning: Invalid EXIF recovery metadata: " << error.what()
+                << "\n";
+    }
   } else {
     std::cerr
         << "Warning: UserComment (recovery metadata) not found in EXIF.\n";
@@ -86,34 +88,15 @@ static std::vector<bool> read_recovery_metadata(const std::string &input_path) {
 std::vector<bool> extract_message_caos(cv::Mat &image,
                                        const std::vector<bool> &recovery_info,
                                        const std::vector<bool> &key) {
-  size_t N = recovery_info.size();
+  const size_t message_length = recovery_info.size();
   size_t M = image.total() * image.elemSize();
 
-  if (M == 0)
+  if (M == 0 || message_length == 0)
     return std::vector<bool>();
 
-  std::vector<bool> message(N);
-  double x = bits_to_seed(key);
-  std::vector<int> H(N);
-
-  // 1 & 2. Regenerate chaotic sequence using cosine-cosine map and quantization
-  double r_param = 2.5; // Same chaotic parameter as in embedding
-  for (size_t i = 0; i < N; ++i) {
-    x = chaotic_cosine(x, r_param);
-    H[i] = (int)(x * 255.0);
-  }
-
-  // 3. Same initial position p0
-  long long p0 = 1;
-  bool has_nonzero = false;
-  for (int h : H) {
-    if (h != 0) {
-      p0 = (p0 * h) % M;
-      has_nonzero = true;
-    }
-  }
-  if (!has_nonzero)
-    p0 = 0;
+  const std::vector<size_t> positions =
+      generate_traversal_positions(message_length, M, key);
+  std::vector<bool> message(message_length);
 
   cv::Mat flat;
   if (image.isContinuous()) {
@@ -124,12 +107,9 @@ std::vector<bool> extract_message_caos(cv::Mat &image,
   uint8_t *data = flat.ptr<uint8_t>(0);
 
   // 4. Extraction and restoration of original image
-  long long current_p = p0;
-  for (size_t n = 0; n < N; n++) {
-    // Redraw path
-    current_p = (current_p + H[n] + 1) % M;
-
-    uint8_t byte_val = data[current_p];
+  for (size_t n = 0; n < message_length; n++) {
+    const size_t position = positions[n];
+    uint8_t byte_val = data[position];
     bool current_lsb = byte_val & 1;
 
     // The hidden bit is the LSB of the modified image
@@ -137,7 +117,7 @@ std::vector<bool> extract_message_caos(cv::Mat &image,
 
     // Restore original LSB: original = current ^ recovery
     bool original_lsb = current_lsb ^ recovery_info[n];
-    data[current_p] = (byte_val & 0xFE) | (original_lsb ? 1 : 0);
+    data[position] = (byte_val & 0xFE) | (original_lsb ? 1 : 0);
   }
 
   if (!image.isContinuous()) {
@@ -147,18 +127,43 @@ std::vector<bool> extract_message_caos(cv::Mat &image,
   return message;
 }
 
+std::vector<bool> extract_message_caos_from_image(
+    const cv::Mat &image, const std::vector<bool> &key,
+    size_t message_length) {
+  const size_t image_bytes = image.total() * image.elemSize();
+  if (image_bytes == 0 || message_length == 0)
+    return {};
+
+  const std::vector<size_t> positions =
+      generate_traversal_positions(message_length, image_bytes, key);
+  cv::Mat flat = image.isContinuous() ? image : image.clone();
+  const uint8_t *data = flat.ptr<uint8_t>(0);
+
+  std::vector<bool> message(message_length);
+  for (size_t index = 0; index < message_length; ++index)
+    message[index] = data[positions[index]] & 1;
+  return message;
+}
+
 /**
  * @brief Wrapper function that reads recovery info from EXIF and extracts
  * message.
  */
 std::vector<bool>
 extract_message_caos_with_exif(cv::Mat &image, const std::vector<bool> &key,
-                               const std::string &input_path) {
+                               const std::string &input_path,
+                               size_t expected_message_length) {
   // Read recovery information from EXIF metadata
   std::vector<bool> recovery_info = read_recovery_metadata(input_path);
 
   if (recovery_info.empty()) {
-    std::cerr << "Error: Could not read recovery metadata from EXIF.\n";
+    std::cerr << "Warning: No usable recovery metadata found in EXIF.\n";
+    return std::vector<bool>();
+  }
+
+  if (recovery_info.size() != expected_message_length) {
+    std::cerr << "Warning: EXIF recovery data has " << recovery_info.size()
+              << " bits; expected " << expected_message_length << ".\n";
     return std::vector<bool>();
   }
 

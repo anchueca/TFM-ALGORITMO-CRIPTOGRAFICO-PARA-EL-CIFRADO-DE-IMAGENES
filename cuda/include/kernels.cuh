@@ -117,7 +117,7 @@ __global__ void fused_permutation_xor_kernel(
 /**
  * @brief Kernel to generate chaotic values from cellular automata states.
  */
-__global__ void generate_automata_chaotic(const unsigned int *d_automata_state,
+__global__ void generate_automata_chaotic(const unsigned short *d_automata_state,
                                           unsigned short *d_chaotic_values,
                                           unsigned int *indices,
                                           size_t block_length);

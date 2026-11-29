@@ -7,12 +7,12 @@
 #include "../include/encryption_aux.cuh"
 
 __host__ unsigned int *
-generate_automata_permutations(unsigned int *d_automata_state,
+generate_automata_permutations(unsigned short *d_automata_state,
                                const size_t block_length, bool verbose,
                                D_pointers *d_pointers) {
 
   auto start_chaotic = std::chrono::high_resolution_clock::now();
-  size_t num_keys = block_length * 2;
+  size_t num_keys = block_length;
 
   unsigned short *d_chaotic_values = nullptr;
   unsigned int *d_indices = nullptr;
@@ -35,7 +35,7 @@ generate_automata_permutations(unsigned int *d_automata_state,
   }
 
   int threadsPerBlock = 256;
-  int numBlocks = (block_length / 2 + threadsPerBlock - 1) / threadsPerBlock;
+  int numBlocks = (block_length + threadsPerBlock - 1) / threadsPerBlock;
 
   generate_automata_chaotic<<<numBlocks, threadsPerBlock>>>(
       d_automata_state, d_chaotic_values, d_indices, block_length);
@@ -45,7 +45,7 @@ generate_automata_permutations(unsigned int *d_automata_state,
 
   // === TIMING 3: Batched Sort ===
   auto start_sort = std::chrono::high_resolution_clock::now();
-  batched_gpu_argsort(d_chaotic_values, d_indices, 1, block_length,
+  batched_gpu_argsort(d_chaotic_values, d_indices, 1, num_keys,
                       d_padded_keys_pool, d_padded_indices_pool);
 
   auto end_sort = std::chrono::high_resolution_clock::now();
@@ -194,7 +194,7 @@ __host__ void generate_flow_stream_parallel(D_pointers &d_pointers,
   // For permutations
   size_t block_size = params.block_size * params.block_size;
 
-  size_t transition_length;
+  const size_t transition_length = params.transition_length;
   Real *chaotic_values = nullptr;
 
   // Initialization logic for first run (checked via d_image_automata_state)
@@ -206,8 +206,6 @@ __host__ void generate_flow_stream_parallel(D_pointers &d_pointers,
                                 block_size * sizeof(Real)),
                      "Failed to allocate chaotic values");
     }
-
-    transition_length = params.transition_length;
 
     // Allocate and initialize automata state
     checkCudaError(cudaMalloc(&d_pointers.d_image_automata_state,
@@ -225,11 +223,8 @@ __host__ void generate_flow_stream_parallel(D_pointers &d_pointers,
                               numBlocks.x * sizeof(unsigned short),
                               cudaMemcpyHostToDevice),
                    "Failed to copy hash to device memory");
-  } else {
-    // Subsequent runs
-    transition_length = threadsPerBlock.x / 2;
-    chaotic_values = d_pointers.d_chaotic_values_for_permutation;
   }
+  chaotic_values = d_pointers.d_chaotic_values_for_permutation;
 
   // Shared memory needs to hold the block's seeds plus extra seeds
   size_t shared_mem_size = threadsPerBlock.x * sizeof(Real);
@@ -238,7 +233,7 @@ __host__ void generate_flow_stream_parallel(D_pointers &d_pointers,
   keystream_generation_parallel<<<numBlocks, threadsPerBlock,
                                   shared_mem_size>>>(
       d_pointers.d_flow, d_pointers.d_seeds,
-      reinterpret_cast<unsigned short *>(d_pointers.d_automata_state),
+      d_pointers.d_automata_state,
       d_pointers.d_image_automata_state, img_dimensions, d_pointers.d_r_params,
       img_dimensions.rows + transition_length, chaotic_values, block_size,
       transition_length, numBlocks.x);
