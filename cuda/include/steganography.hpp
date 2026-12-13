@@ -2,13 +2,9 @@
 #define STEGANOGRAPHY_HPP
 
 #include <cstdint>
-#include <cstddef>
 #include <opencv2/core.hpp>
 #include <string>
 #include <vector>
-
-std::vector<size_t> generate_traversal_positions(
-    size_t message_length, size_t image_bytes, const std::vector<bool> &key);
 
 /**
  * @brief Embeds a message into an image using chaos-based steganography.

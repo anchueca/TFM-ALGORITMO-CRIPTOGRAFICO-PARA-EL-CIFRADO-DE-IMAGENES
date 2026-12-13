@@ -24,6 +24,16 @@ static double bits_to_seed(const std::vector<bool> &bits) {
   return d;
 }
 
+
+/**
+ * @brief Cosine-Cosine chaotic function (same as used in encryption).
+ * Matches the chaotic_functio used in the main encryption pipeline.
+ */
+static double chaotic_cosine(double x, double r) {
+  double t = r + 3.0 * x * x;
+  return fabs(cos(M_PI * r * cos(M_PI * t) * t));
+}
+
 /**
  * @brief Converts a hex string back to vector<bool>.
  */
@@ -43,6 +53,37 @@ static std::vector<bool> hex_to_bits(const std::string &hex_str) {
     }
   }
   return bits;
+}
+
+static std::vector<size_t> generate_traversal_positions(
+    size_t message_length, size_t image_bytes, const std::vector<bool> &key) {
+  if (image_bytes == 0 || message_length == 0)
+    return {};
+
+  std::vector<size_t> positions(message_length);
+  std::vector<int> jumps(message_length);
+  double state = bits_to_seed(key);
+  constexpr double map_parameter = 2.5;
+
+  size_t initial_position = 1;
+  bool has_nonzero_jump = false;
+  for (size_t index = 0; index < message_length; ++index) {
+    state = chaotic_cosine(state, map_parameter);
+    jumps[index] = static_cast<int>(state * 255.0);
+    if (jumps[index] != 0) {
+      initial_position = (initial_position * jumps[index]) % image_bytes;
+      has_nonzero_jump = true;
+    }
+  }
+  if (!has_nonzero_jump)
+    initial_position = 0;
+
+  size_t position = initial_position;
+  for (size_t index = 0; index < message_length; ++index) {
+    position = (position + static_cast<size_t>(jumps[index]) + 1) % image_bytes;
+    positions[index] = position;
+  }
+  return positions;
 }
 
 /**
