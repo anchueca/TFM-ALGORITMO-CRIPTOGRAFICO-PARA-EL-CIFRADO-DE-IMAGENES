@@ -134,7 +134,7 @@ Pendientes editoriales verificables:
 
 ### Campana del 9 de octubre de 2026
 
-Los artefactos estan en [`python/results/2026-10-09_cipher_experiments`](../python/results/2026-10-09_cipher_experiments), con metadata en `cipher_metrics.json` y tabla CSV. Incluye cuatro imagenes: Montage, Lena RGB, Monarch RGB y Peppers RGB. Declara precision simple; `R=3`, bloque 8, `AutoSteps=20`, `TransLen=10`; clave cruda de prueba determinista y semilla `20261009`; 100 perturbaciones de plaintext por imagen y cinco bits seleccionados por segmento para sensibilidad de clave.
+Los artefactos de esta campana se retiraron del repositorio (ver addendum); la descripcion historica que sigue conserva sus parametros y resultados registrados en la auditoria. Declaraba precision simple; `R=3`, bloque 8, `AutoSteps=20`, `TransLen=10`; clave cruda de prueba determinista y semilla `20261009`; 100 perturbaciones de plaintext por imagen y cinco bits seleccionados por segmento para sensibilidad de clave.
 
 El JSON registra round-trip exacto para las cuatro imagenes, entropia de ciphertext de aproximadamente 7.99717 a 7.99984 bits, correlaciones vecinas cercanas a cero, NPCR medio cercano a 99.61% y UACI medio cercano a 33.43-33.46%. El manuscrito presenta esos resultados y anota que las metricas se calculan sobre el raster acolchado completo. Son resultados descriptivos para esas entradas, parametros y artefacto.
 
@@ -144,7 +144,7 @@ La tabla del manuscrito dice que cada operacion se midio en 11 ejecuciones, mien
 
 ### Campana del 12 de octubre de 2026
 
-[`python/results/paper_experiments`](../python/results/paper_experiments) contiene JSON/CSV históricos para 12 imagenes (4 de cada set, incluyendo grises y RGB), semilla `20261012`, 100 diferenciales y 10 repeticiones de timing. La campaña incluía round-trip exacto, entropia global/local, chi-cuadrado, correlaciones, NPCR/UACI, sensibilidad de clave, throughput y seis pruebas NIST sobre los bytes del raster cifrado. Su driver se retiró al consolidar las pruebas necesarias para el artículo en `stats.py`; los resultados archivados se conservan como referencia, no como una ejecución reproducible de la versión actual.
+Esta campana abarca 12 imagenes (4 de cada set, incluyendo grises y RGB), semilla `20261012`, 100 diferenciales y 10 repeticiones de timing; sus artefactos tambien se retiraron (ver addendum). La campaña incluía round-trip exacto, entropia global/local, chi-cuadrado, correlaciones, NPCR/UACI, sensibilidad de clave, throughput y seis pruebas NIST sobre los bytes del raster cifrado. Su driver se retiró al consolidar las pruebas necesarias para el artículo en `stats.py`; los datos que se conservan aquí son la descripcion registrada de esa campaña, no una ejecución reproducible de la versión actual.
 
 Esta campana amplía la cobertura registrada y contradice la frase del manuscrito que afirma que no se hizo NIST sobre el ciphertext CUDA. El JSON no registra hash del ejecutable ni commit; no se puede atribuir inequívocamente a la fuente actual. Los seis p-values por imagen tampoco constituyen la suite NIST completa ni una certificacion de seguridad.
 
@@ -212,7 +212,7 @@ Hay programas separados para bifurcacion, exponentes de Lyapunov, evolucion/espe
 
 - Implementacion y CLI: [`cuda/src/main.cu`](../cuda/src/main.cu), [`cuda/src/encryption.cu`](../cuda/src/encryption.cu), [`cuda/src/encryption_aux.cu`](../cuda/src/encryption_aux.cu), [`cuda/src/kernels.cu`](../cuda/src/kernels.cu), [`cuda/src/CudaPermutation.cu`](../cuda/src/CudaPermutation.cu), [`cuda/src/aux.cu`](../cuda/src/aux.cu), [`cuda/src/cli_helpers.cu`](../cuda/src/cli_helpers.cu).
 - Modelo y manuscrito: [`articulo/cas-dc-template.tex`](../articulo/cas-dc-template.tex).
-- Reproduccion experimental actual: [`python/stats.py`](../python/stats.py); resultados históricos: [`python/results/2026-10-09_cipher_experiments/cipher_metrics.json`](../python/results/2026-10-09_cipher_experiments/cipher_metrics.json), [`python/results/paper_experiments/paper_experimental_results.json`](../python/results/paper_experiments/paper_experimental_results.json).
+- Reproduccion experimental actual: [`python/stats.py`](../python/stats.py). Los resultados de las campanas de octubre de 2026 se retiraron del repositorio (ver addendum); su descripcion historica queda en la seccion 8.
 - Build y pruebas: [`Makefile`](../Makefile), [`compile_and_execute.bash`](../compile_and_execute.bash), [`test_kernel.cu`](../test_kernel.cu), [`python/requirements.txt`](../python/requirements.txt).
 
 ---
@@ -236,3 +236,5 @@ Las secciones anteriores registran el estado observado en la auditoria inicial. 
 **Validacion posterior:** `make clean_objs` seguido de `make MODE=normal -j$(nproc)` completo correctamente. El antiguo driver experimental (ahora retirado), sobre `repositorio/set1/montage.tif`, verifico inicialmente `exact_round_trip=True`; tras activar tambien la mezcla global inicial, se recompilo y repitio la prueba, que volvio a dar `exact_round_trip=True` y ejecuto una perturbacion diferencial (NPCR 99.6284%, UACI 33.4774%), con resultados bajo `/tmp/cipher-validation-global-mix`. Las estadisticas son pruebas funcionales puntuales, no sustituyen una campana reproducible ni validan seguridad. La prueba produjo un aviso de OpenCV/libtiff al leer el TIFF de origen, aunque pudo completar y verificar el round-trip.
 
 La ejecucion del driver necesitó una ruta absoluta para `--exe`, porque el script usa `Path.relative_to(ROOT)` al escribir metadata. Los tres scripts Python modificados pasaron analisis de sintaxis AST. El build y round-trip fueron en precision simple; el modo `double` se dejo intacto y no se verifico.
+
+- Retiro de artefactos experimentales y de pruebas: se eliminaron los directorios historicos `python/results/2026-10-09_cipher_experiments`, `python/results/paper_experiments`, `python/results/logs`, `python/results/benchmarks`, los scripts de analisis retirados y su cache `__pycache__`. Los datos y metricas de esas campanas quedan descritos en la seccion 8 de este informe; el flujo de reproduccion vigente es `python/stats.py` (salida en `python/results/article_suite/`) con su test unitario `python/tests/test_article_suite.py`.
